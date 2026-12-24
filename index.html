@@ -1,126 +1,98 @@
+<!--
+  Tối ưu hiệu năng 60 FPS cho Túi Mù Noel 2026 (Mobile / Android Chrome / iOS Safari / Messenger & Zalo):
+  1. Không dùng thư viện ngoài (bỏ Tailwind CDN, bỏ Google Fonts chặn render) — tải tức thì bằng font hệ thống.
+  2. Không dùng backdrop-filter: blur(...), không animate box-shadow / filter / width / height / top / left.
+  3. Mọi chuyển động CSS chỉ dùng thuộc tính GPU-composited: transform (translate3d / scale / rotate) và opacity.
+  4. Một <canvas> duy nhất giới hạn DPR tối đa 1.5 cho cả tuyết rơi (dùng sprite vẽ sẵn offscreen + drawImage)
+     và pháo giấy (pool cố định tránh tạo rác bộ nhớ GC).
+  5. Một vòng lặp requestAnimationFrame duy nhất có giới hạn delta-time, tự tạm dừng khi ẩn tab (visibilitychange)
+     và tôn trọng chế độ giảm chuyển động (prefers-reduced-motion).
+  6. Áp dụng contain: layout style paint cho túi quà, dây đèn, hộp thoại và touch-action: manipulation chống trễ cảm ứng.
+  7. Tái sử dụng duy nhất 1 thẻ modal và 1 AudioContext (khởi tạo lười khi người dùng bấm lần đầu).
+-->
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Túi Mù Noel 2026 🎄</title>
-
-  <!-- Google Fonts with full Vietnamese diacritic support -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,600;0,700;0,800;1,400&family=Playfair+Display:ital,wght@0,700;0,800;1,700&display=swap"
-    rel="stylesheet"
-  />
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Be Vietnam Pro"', 'system-ui', 'sans-serif'],
-            serif: ['"Playfair Display"', 'Georgia', 'serif'],
-          },
-          colors: {
-            pine: {
-              deep: '#0d261e',
-              mid: '#173c2f',
-              light: '#235342',
-            },
-            cranberry: '#a61f2d',
-            gold: {
-              antique: '#d9a94e',
-              bright: '#f0cf7b',
-            },
-            parchment: '#fcf7ee',
-            ink: '#1a2b23',
-          },
-        },
-      },
-    };
-  </script>
-
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f2920" />
+  <title>Túi Mù Noel 2026</title>
   <style>
     :root {
-      --bg-deep: #0d261e;
-      --bg-mid: #173c2f;
-      --cranberry: #a61f2d;
-      --gold: #d9a94e;
-      --gold-light: #f0cf7b;
-      --parchment: #fcf7ee;
+      --bg-top: #0f2920;
+      --bg-bottom: #071510;
+      --surface-card: rgba(252, 247, 238, 0.97);
+      --surface-dark: rgba(14, 34, 26, 0.88);
+      --surface-unlucky: #181414;
       --ink: #1a2b23;
+      --ink-muted: #4b5d54;
+      --crimson: #8f1d24;
+      --crimson-bright: #b02630;
+      --emerald: #1a4d3a;
+      --burgundy: #6a1626;
+      --kraft: #c49a6c;
+      --gold: #d4a853;
+      --gold-light: #edd087;
+      --parchment: #fcf7ee;
+      --danger: #d9383a;
+      --font-serif: Georgia, 'Times New Roman', Times, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     }
 
-    * {
+    *, *::before, *::after {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
     }
 
-    html,
-    body {
+    html, body {
       margin: 0;
       padding: 0;
       min-height: 100%;
       width: 100%;
       overflow-x: hidden;
-      background: radial-gradient(circle at 50% 15%, #1d4a3a 0%, #133428 45%, #0a1f18 100%);
+      background-color: var(--bg-bottom);
+      background-image: linear-gradient(180deg, #133529 0%, #0f2920 42%, #071510 100%);
       color: var(--parchment);
-      font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
     }
 
-    /* Subtle tabletop paper/felt grain overlay */
-    body::before {
-      content: '';
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 1;
-      opacity: 0.055;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+    button, input {
+      font-family: inherit;
+      touch-action: manipulation;
     }
 
-    /* Canvas layers */
-    #snowCanvas {
+    /* Single fixed canvas for snow + confetti */
+    #fxCanvas {
       position: fixed;
       inset: 0;
       width: 100%;
       height: 100%;
       pointer-events: none;
-      z-index: 2;
+      z-index: 0;
     }
 
-    #confettiCanvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-      z-index: 60;
-    }
-
-    /* Twinkling fairy lights across top */
-    .fairy-lights-wrap {
+    /* Twinkling Fairy Lights (opacity-only animation) */
+    .lights-strip {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
-      height: 52px;
+      height: 46px;
       pointer-events: none;
-      z-index: 20;
+      z-index: 10;
       overflow: hidden;
+      contain: layout style paint;
     }
 
-    .fairy-wire {
+    .lights-wire {
       position: absolute;
-      top: -14px;
+      top: -16px;
       left: -2%;
       width: 104%;
-      height: 36px;
-      border-bottom: 2px solid #2b241d;
+      height: 30px;
+      border-bottom: 2px solid #2b231c;
       border-radius: 50%;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     }
 
     .lights-row {
@@ -128,1456 +100,1487 @@
       display: flex;
       justify-content: space-around;
       align-items: flex-start;
-      padding: 0 8px;
       width: 100%;
+      padding: 0 6px;
     }
 
-    .bulb-unit {
+    .bulb-wrap {
       display: flex;
       flex-direction: column;
       align-items: center;
-      transform-origin: top center;
-      animation: swayLight 4.5s ease-in-out infinite alternate;
     }
 
-    .bulb-unit:nth-child(even) {
-      animation-delay: -2.1s;
-    }
-
-    .bulb-cap {
-      width: 7px;
-      height: 6px;
-      background: #2f2a24;
+    .bulb-socket {
+      width: 6px;
+      height: 5px;
+      background: #2b241e;
       border-radius: 2px 2px 0 0;
     }
 
-    .bulb {
-      width: 11px;
-      height: 16px;
+    .bulb-core {
+      position: relative;
+      width: 9px;
+      height: 13px;
       border-radius: 50% 50% 45% 45%;
-      animation: twinkle 2.4s ease-in-out infinite;
     }
 
-    .bulb.warm {
-      background: radial-gradient(circle at 35% 30%, #fff8df, #f5c35b 65%, #c98624);
-      box-shadow: 0 0 10px 2px rgba(245, 195, 91, 0.65);
-    }
-    .bulb.red {
-      background: radial-gradient(circle at 35% 30%, #ffd6d6, #e04242 65%, #8c1a1a);
-      box-shadow: 0 0 10px 2px rgba(224, 66, 66, 0.55);
-    }
-    .bulb.green {
-      background: radial-gradient(circle at 35% 30%, #d8ffdf, #3bbf6d 65%, #166134);
-      box-shadow: 0 0 10px 2px rgba(59, 191, 109, 0.5);
-    }
-
-    @keyframes twinkle {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.92); }
-    }
-
-    @keyframes swayLight {
-      from { transform: rotate(-2deg); }
-      to { transform: rotate(2deg); }
-    }
-
-    /* Parchment Card */
-    .parchment-card {
-      background:
-        radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.9), transparent 60%),
-        linear-gradient(160deg, #fdfaf3 0%, #f7efe0 100%);
-      color: var(--ink);
-      border: 2px solid rgba(217, 169, 78, 0.72);
-      box-shadow:
-        0 24px 60px rgba(0, 0, 0, 0.48),
-        inset 0 0 0 5px rgba(252, 247, 238, 0.85),
-        inset 0 0 0 6px rgba(217, 169, 78, 0.35);
-    }
-
-    /* Satin red button */
-    .btn-satin-red {
-      background: linear-gradient(180deg, #c22b3a 0%, #9b1c28 55%, #7e1520 100%);
-      color: #fffaf0;
-      border: 1px solid rgba(240, 207, 123, 0.45);
-      box-shadow:
-        0 10px 22px rgba(126, 21, 32, 0.45),
-        inset 0 1px 0 rgba(255, 255, 255, 0.3);
-      transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
-    }
-
-    .btn-satin-red:hover {
-      transform: translateY(-2px);
-      filter: brightness(1.06);
-      box-shadow:
-        0 14px 26px rgba(126, 21, 32, 0.55),
-        inset 0 1px 0 rgba(255, 255, 255, 0.35);
-    }
-
-    .btn-satin-red:active {
-      transform: translateY(1px);
-    }
-
-    /* Input shake on empty */
-    @keyframes inputShake {
-      0%, 100% { transform: translateX(0); }
-      20% { transform: translateX(-8px); }
-      40% { transform: translateX(8px); }
-      60% { transform: translateX(-6px); }
-      80% { transform: translateX(6px); }
-    }
-    .shake-input {
-      animation: inputShake 0.4s ease;
-      border-color: #c22b3a !important;
-    }
-
-    /* Screen Shake effects */
-    @keyframes screenShakeLight {
-      0%, 100% { transform: translate(0, 0); }
-      20% { transform: translate(-4px, 2px); }
-      40% { transform: translate(4px, -2px); }
-      60% { transform: translate(-3px, -1px); }
-      80% { transform: translate(3px, 1px); }
-    }
-    @keyframes screenShakeMedium {
-      0%, 100% { transform: translate(0, 0) rotate(0deg); }
-      15% { transform: translate(-7px, 4px) rotate(-0.4deg); }
-      30% { transform: translate(7px, -4px) rotate(0.4deg); }
-      45% { transform: translate(-6px, -3px) rotate(-0.3deg); }
-      60% { transform: translate(6px, 3px) rotate(0.3deg); }
-      75% { transform: translate(-4px, 2px) rotate(0deg); }
-      90% { transform: translate(4px, -2px) rotate(0deg); }
-    }
-    @keyframes screenShakeHard {
-      0%, 100% { transform: translate(0, 0) rotate(0deg); }
-      10% { transform: translate(-11px, 6px) rotate(-0.8deg); }
-      20% { transform: translate(11px, -6px) rotate(0.8deg); }
-      30% { transform: translate(-9px, -5px) rotate(-0.6deg); }
-      40% { transform: translate(9px, 5px) rotate(0.6deg); }
-      50% { transform: translate(-7px, 4px) rotate(-0.4deg); }
-      60% { transform: translate(7px, -4px) rotate(0.4deg); }
-      70% { transform: translate(-5px, 2px); }
-      85% { transform: translate(5px, -2px); }
-    }
-
-    .shake-light { animation: screenShakeLight 0.35s ease; }
-    .shake-medium { animation: screenShakeMedium 0.5s ease; }
-    .shake-hard { animation: screenShakeHard 0.65s ease; }
-
-    /* Crimson vignette pulse for unlucky #3 & #4 */
-    #dangerVignette {
-      position: fixed;
-      inset: 0;
+    .bulb-glow {
+      position: absolute;
+      top: -10px;
+      left: -10px;
+      width: 29px;
+      height: 33px;
+      border-radius: 50%;
       pointer-events: none;
-      z-index: 45;
-      opacity: 0;
-      box-shadow: inset 0 0 110px 30px rgba(185, 28, 28, 0.78);
-      transition: opacity 0.25s ease;
-    }
-    #dangerVignette.active {
-      animation: vignettePulse 0.9s ease 2;
-    }
-    @keyframes vignettePulse {
-      0%, 100% { opacity: 0; }
-      40% { opacity: 0.95; }
+      will-change: opacity;
     }
 
-    /* Tactile Gift Bag Craft Styles */
-    .bag-slot {
-      perspective: 900px;
+    .bulb-warm .bulb-core {
+      background: radial-gradient(circle at 35% 30%, #fffbe8, #f2c45a 68%, #b87e22);
+    }
+    .bulb-warm .bulb-glow {
+      background: radial-gradient(circle, rgba(242, 196, 90, 0.52) 0%, rgba(242, 196, 90, 0) 70%);
+      animation: twinkleA 2.8s ease-in-out infinite;
     }
 
-    .gift-bag {
-      position: relative;
-      width: 100%;
-      max-width: 196px;
-      height: 224px;
-      margin: 0 auto;
+    .bulb-red .bulb-core {
+      background: radial-gradient(circle at 35% 30%, #ffe2e2, #d94148 68%, #82171d);
+    }
+    .bulb-red .bulb-glow {
+      background: radial-gradient(circle, rgba(217, 65, 72, 0.45) 0%, rgba(217, 65, 72, 0) 70%);
+      animation: twinkleB 3.1s ease-in-out infinite;
+    }
+
+    .bulb-green .bulb-core {
+      background: radial-gradient(circle at 35% 30%, #e0ffe8, #3aa868 68%, #15542f);
+    }
+    .bulb-green .bulb-glow {
+      background: radial-gradient(circle, rgba(58, 168, 104, 0.42) 0%, rgba(58, 168, 104, 0) 70%);
+      animation: twinkleC 2.5s ease-in-out infinite;
+    }
+
+    @keyframes twinkleA {
+      0%, 100% { opacity: 0.95; }
+      50% { opacity: 0.28; }
+    }
+    @keyframes twinkleB {
+      0%, 100% { opacity: 0.3; }
+      50% { opacity: 0.92; }
+    }
+    @keyframes twinkleC {
+      0%, 100% { opacity: 0.88; }
+      45% { opacity: 0.25; }
+    }
+
+    /* Sound Toggle Button */
+    .mute-btn {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 30;
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      border: 1px solid rgba(212, 168, 83, 0.55);
+      background: rgba(12, 31, 24, 0.9);
+      color: var(--gold-light);
+      display: flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
-      user-select: none;
-      transform-origin: bottom center;
-      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease;
-      animation: bagIdle 4.2s ease-in-out infinite;
+      transition: transform 0.16s ease, opacity 0.16s ease;
+    }
+    .mute-btn:active {
+      transform: scale(0.92);
     }
 
-    .bag-slot:nth-child(2) .gift-bag { animation-delay: -0.9s; }
-    .bag-slot:nth-child(3) .gift-bag { animation-delay: -1.7s; }
-    .bag-slot:nth-child(4) .gift-bag { animation-delay: -2.4s; }
-    .bag-slot:nth-child(5) .gift-bag { animation-delay: -3.1s; }
-
-    @keyframes bagIdle {
-      0%, 100% { transform: translateY(0) rotate(0deg); }
-      50% { transform: translateY(-5px) rotate(0.6deg); }
-    }
-
-    .gift-bag:hover:not(.opening) {
-      transform: translateY(-10px) rotate(-1.6deg) scale(1.03);
-      animation-play-state: paused;
-    }
-
-    .gift-bag.opened {
-      animation: none;
-      opacity: 0.72;
-      filter: saturate(0.65);
-    }
-
-    .gift-bag.opened:hover {
-      opacity: 0.96;
-      filter: saturate(0.95);
-      transform: translateY(-6px) scale(1.02);
-    }
-
-    /* Bag Opening Jitter Sequence */
-    .gift-bag.opening {
-      animation: bagRipOpen 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards !important;
-      z-index: 15;
-    }
-
-    @keyframes bagRipOpen {
-      0% { transform: scale(1) rotate(0deg); }
-      14% { transform: scale(1.04) rotate(-6deg); }
-      28% { transform: scale(1.06) rotate(6deg); }
-      42% { transform: scale(1.09) rotate(-8deg); }
-      56% { transform: scale(1.11) rotate(8deg); }
-      72% { transform: scale(1.16) rotate(-3deg); filter: brightness(1.18); }
-      100% { transform: scale(1.22) rotate(0deg); filter: brightness(1.3); }
-    }
-
-    /* Scalloped Top Lip */
-    .bag-top {
+    /* Main Container */
+    .app-shell {
       position: relative;
-      height: 36px;
-      margin: 0 8px;
-      border-radius: 6px 6px 0 0;
-      clip-path: polygon(
-        0% 100%, 0% 24%, 6% 4%, 13% 24%, 20% 4%, 27% 24%,
-        34% 4%, 41% 24%, 48% 4%, 55% 24%, 62% 4%, 69% 24%,
-        76% 4%, 83% 24%, 90% 4%, 96% 24%, 100% 24%, 100% 100%
-      );
-      transition: transform 0.35s ease, opacity 0.35s ease;
-    }
-
-    .gift-bag.opened .bag-top {
-      transform: translateY(-6px) rotateX(45deg);
-      opacity: 0.6;
-    }
-
-    /* Bag Body */
-    .bag-body {
-      position: relative;
-      height: 174px;
-      border-radius: 6px 6px 14px 14px;
-      overflow: hidden;
-      box-shadow:
-        0 18px 32px rgba(0, 0, 0, 0.45),
-        0 4px 10px rgba(0, 0, 0, 0.3),
-        inset 0 2px 3px rgba(255, 255, 255, 0.25),
-        inset 0 -10px 18px rgba(0, 0, 0, 0.28);
+      z-index: 2;
+      min-height: 100vh;
+      width: 100%;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 64px 16px 36px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
     }
 
-    /* Side Gusset Crease Shading */
+    .hidden {
+      display: none !important;
+    }
+
+    /* Screen 1: Entry Card */
+    .entry-screen {
+      width: 100%;
+      max-width: 420px;
+    }
+
+    .parchment-card {
+      position: relative;
+      background:
+        linear-gradient(165deg, rgba(255, 253, 248, 0.98) 0%, rgba(244, 234, 214, 0.98) 100%);
+      color: var(--ink);
+      border: 2px solid rgba(212, 168, 83, 0.8);
+      border-radius: 24px;
+      padding: 30px 24px 26px;
+      text-align: center;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+      contain: layout style paint;
+    }
+
+    .card-inner-border {
+      position: absolute;
+      inset: 7px;
+      border: 1px solid rgba(212, 168, 83, 0.38);
+      border-radius: 17px;
+      pointer-events: none;
+    }
+
+    .holly-accent {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+
+    .eyebrow {
+      margin: 0 0 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--crimson);
+    }
+
+    .hero-title {
+      margin: 0 0 10px;
+      font-family: var(--font-serif);
+      font-size: 32px;
+      line-height: 1.15;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .hero-sub {
+      margin: 0 0 22px;
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+    }
+
+    .name-form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .name-input {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 2px solid rgba(212, 168, 83, 0.65);
+      background: #ffffff;
+      color: var(--ink);
+      font-size: 16px;
+      font-weight: 600;
+      text-align: center;
+      outline: none;
+      transition: border-color 0.16s ease;
+    }
+
+    .name-input:focus {
+      border-color: var(--crimson);
+    }
+
+    .name-input::placeholder {
+      color: #8b9690;
+      font-weight: 400;
+    }
+
+    .input-error {
+      min-height: 18px;
+      margin: -4px 0 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--crimson);
+    }
+
+    .btn-primary {
+      width: 100%;
+      padding: 13px 20px;
+      border: 1px solid rgba(237, 208, 135, 0.5);
+      border-radius: 12px;
+      background: linear-gradient(180deg, #aa232d 0%, #83171f 100%);
+      color: #fffaf0;
+      font-size: 15.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.94;
+    }
+    .btn-primary:active {
+      transform: scale(0.97);
+    }
+
+    .entry-footnote {
+      margin: 18px 0 0;
+      padding-top: 14px;
+      border-top: 1px solid rgba(212, 168, 83, 0.28);
+      font-size: 12px;
+      color: #5d6e65;
+    }
+
+    /* Validation Shake */
+    @keyframes shakeX {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      20% { transform: translate3d(-7px, 0, 0); }
+      40% { transform: translate3d(7px, 0, 0); }
+      60% { transform: translate3d(-5px, 0, 0); }
+      80% { transform: translate3d(5px, 0, 0); }
+    }
+    .is-invalid {
+      border-color: var(--danger) !important;
+      animation: shakeX 0.34s ease;
+    }
+
+    /* Screen 2: Bags Room */
+    .bags-screen {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .bags-header {
+      width: 100%;
+      max-width: 640px;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .progress-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(12, 31, 24, 0.88);
+      border: 1px solid rgba(212, 168, 83, 0.55);
+      color: var(--gold-light);
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    .greeting-title {
+      margin: 0 0 6px;
+      font-family: var(--font-serif);
+      font-size: clamp(24px, 5vw, 32px);
+      line-height: 1.25;
+      color: var(--parchment);
+    }
+
+    .greeting-sub {
+      margin: 0 0 14px;
+      font-size: 13.5px;
+      color: rgba(252, 247, 238, 0.78);
+    }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(252, 247, 238, 0.28);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--parchment);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease;
+    }
+    .btn-ghost:active {
+      transform: scale(0.95);
+    }
+
+    /* Responsive Bag Grid */
+    .bags-grid {
+      width: 100%;
+      display: grid;
+      gap: 20px 16px;
+      justify-items: center;
+    }
+
+    .bags-grid.grid-4 {
+      max-width: 480px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .bags-grid.grid-5 {
+      max-width: 720px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .bags-grid.grid-5 .bag-card:nth-child(5) {
+      grid-column: 1 / -1;
+    }
+
+    @media (min-width: 680px) {
+      .bags-grid {
+        gap: 28px 24px;
+      }
+      .bags-grid.grid-5 {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+      .bags-grid.grid-5 .bag-card:nth-child(1) { grid-column: 1 / span 2; }
+      .bags-grid.grid-5 .bag-card:nth-child(2) { grid-column: 3 / span 2; }
+      .bags-grid.grid-5 .bag-card:nth-child(3) { grid-column: 5 / span 2; }
+      .bags-grid.grid-5 .bag-card:nth-child(4) { grid-column: 2 / span 2; }
+      .bags-grid.grid-5 .bag-card:nth-child(5) { grid-column: 4 / span 2; }
+    }
+
+    /* Realistic Crafted Christmas Gift Bag */
+    .bag-card {
+      position: relative;
+      width: 100%;
+      max-width: 184px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      user-select: none;
+      touch-action: manipulation;
+      contain: layout style paint;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+
+    @media (hover: hover) {
+      .bag-card:hover:not(.is-opening) {
+        transform: translate3d(0, -6px, 0) scale(1.025);
+      }
+    }
+
+    .bag-card:active:not(.is-opening) {
+      transform: translate3d(0, 1px, 0) scale(0.96);
+    }
+
+    .bag-card.is-opened {
+      opacity: 0.72;
+    }
+
+    .bag-card.is-opening {
+      will-change: transform;
+      animation: bagPopOpen 0.28s cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+    }
+
+    @keyframes bagPopOpen {
+      0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+      22% { transform: translate3d(-4px, -2px, 0) rotate(-4deg) scale(1.03); }
+      48% { transform: translate3d(5px, -4px, 0) rotate(4.5deg) scale(1.06); }
+      74% { transform: translate3d(-3px, -6px, 0) rotate(-2deg) scale(1.08); }
+      100% { transform: translate3d(0, -8px, 0) rotate(0deg) scale(1.1); }
+    }
+
+    /* Twine / Ribbon Handle Arch */
+    .bag-handle {
+      position: relative;
+      width: 68px;
+      height: 30px;
+      margin: 0 auto -6px;
+      border: 4px solid #c99d4a;
+      border-bottom: 0;
+      border-radius: 999px 999px 0 0;
+      z-index: 1;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+
+    .bag-card.is-opened .bag-handle {
+      opacity: 0.5;
+      transform: translate3d(0, 4px, 0) scaleY(0.7);
+    }
+
+    /* Folded Top Rim */
+    .bag-rim {
+      position: relative;
+      z-index: 3;
+      height: 22px;
+      border-radius: 5px 5px 0 0;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.26);
+    }
+
+    /* Paper Body */
+    .bag-body {
+      position: relative;
+      z-index: 2;
+      height: 158px;
+      border-radius: 0 0 12px 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 14px 26px rgba(0, 0, 0, 0.42);
+    }
+
+    /* Gusset Side Fold Shading */
     .bag-body::before {
       content: '';
       position: absolute;
       inset: 0;
       background:
-        linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0%, transparent 14%, transparent 86%, rgba(0, 0, 0, 0.22) 100%),
-        radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.16), transparent 52%);
+        linear-gradient(90deg,
+          rgba(0, 0, 0, 0.24) 0%,
+          rgba(255, 255, 255, 0.06) 9%,
+          transparent 15%,
+          transparent 85%,
+          rgba(255, 255, 255, 0.05) 91%,
+          rgba(0, 0, 0, 0.24) 100%);
       pointer-events: none;
     }
 
-    /* Satin Ribbon Vertical & Horizontal */
+    /* Vertical Satin Ribbon */
     .bag-ribbon-v {
       position: absolute;
       top: 0;
       bottom: 0;
       left: 50%;
-      width: 18px;
-      transform: translateX(-50%);
-      box-shadow: 0 0 8px rgba(0, 0, 0, 0.28);
+      width: 16px;
+      transform: translate3d(-50%, 0, 0);
       pointer-events: none;
     }
 
-    .bag-ribbon-neck {
-      position: absolute;
-      top: 29px;
-      left: 4px;
-      right: 4px;
-      height: 16px;
-      border-radius: 999px;
-      z-index: 4;
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
-      transition: transform 0.35s ease, opacity 0.35s ease;
-    }
-
-    .gift-bag.opened .bag-ribbon-neck,
-    .gift-bag.opened .bag-bow {
-      opacity: 0;
-      transform: translateY(-14px) scale(0.7);
-    }
-
-    /* Tactile Satin Bow */
+    /* Ribbon Bow Knot */
     .bag-bow {
       position: absolute;
-      top: 16px;
+      top: 18px;
       left: 50%;
-      transform: translateX(-50%);
-      z-index: 5;
-      width: 72px;
-      height: 36px;
-      transition: transform 0.35s ease, opacity 0.35s ease;
+      width: 64px;
+      height: 28px;
+      transform: translate3d(-50%, 0, 0);
+      z-index: 4;
       pointer-events: none;
+      transition: transform 0.2s ease, opacity 0.2s ease;
     }
 
-    .bow-loop {
+    .bag-card.is-opened .bag-bow {
+      opacity: 0;
+      transform: translate3d(-50%, -10px, 0) scale(0.75);
+    }
+
+    .bow-wing {
       position: absolute;
       top: 2px;
-      width: 30px;
-      height: 22px;
-      border-radius: 50% 50% 40% 40%;
-      box-shadow: inset 0 -3px 6px rgba(0, 0, 0, 0.28), 0 4px 8px rgba(0, 0, 0, 0.32);
+      width: 26px;
+      height: 18px;
+      border-radius: 50% 50% 42% 42%;
     }
-    .bow-loop.left {
-      left: 4px;
-      transform: rotate(-18deg);
-    }
-    .bow-loop.right {
-      right: 4px;
-      transform: rotate(18deg);
-    }
-    .bow-knot {
+    .bow-wing.left { left: 4px; transform: rotate(-16deg); }
+    .bow-wing.right { right: 4px; transform: rotate(16deg); }
+    .bow-center {
       position: absolute;
-      top: 7px;
+      top: 6px;
       left: 50%;
-      transform: translateX(-50%);
-      width: 14px;
-      height: 14px;
-      border-radius: 5px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      width: 12px;
+      height: 12px;
+      border-radius: 4px;
+      transform: translate3d(-50%, 0, 0);
     }
 
-    /* Paper Hanging Tag */
+    /* Matte Gold Foil Number Tag */
     .bag-tag {
       position: absolute;
-      top: 46px;
+      top: 36px;
       right: 12px;
-      z-index: 6;
-      background: linear-gradient(160deg, #fffdf8, #f1e5ce);
-      color: #2b2117;
-      font-weight: 800;
-      font-size: 0.72rem;
-      letter-spacing: 0.04em;
+      z-index: 5;
       padding: 4px 8px;
-      border-radius: 4px 4px 8px 8px;
-      border: 1px solid rgba(139, 108, 66, 0.45);
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
-      transform: rotate(8deg);
-      transform-origin: top center;
+      border-radius: 4px 4px 7px 7px;
+      background: linear-gradient(155deg, #f2d88e 0%, #c8983d 100%);
+      color: #241a0d;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      border: 1px solid rgba(82, 56, 16, 0.35);
+      transform: rotate(7deg);
     }
 
-    .bag-tag::before {
-      content: '';
-      position: absolute;
-      top: -5px;
-      left: 50%;
-      width: 5px;
-      height: 5px;
-      transform: translateX(-50%);
-      border-radius: 50%;
-      background: #8f6b36;
-    }
-
-    /* Opened Stamp inside bag */
-    .opened-stamp {
+    /* Label inside bag */
+    .bag-label {
       position: relative;
-      z-index: 7;
+      z-index: 5;
+      margin-top: 24px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(10, 22, 17, 0.68);
+      border: 1px solid rgba(237, 208, 135, 0.45);
+      color: #fffaf0;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .bag-card.is-opened .bag-label {
       background: rgba(252, 247, 238, 0.94);
-      color: #1a2b23;
-      border: 2px dashed rgba(166, 31, 45, 0.75);
+      color: var(--crimson);
+      border-color: rgba(143, 29, 36, 0.6);
+    }
+
+    /* Realistic Paper Variants */
+    .bag-crimson .bag-rim, .bag-crimson .bag-body {
+      background:
+        repeating-linear-gradient(45deg, rgba(255,255,255,0.03) 0 2px, transparent 2px 6px),
+        linear-gradient(155deg, #a6252e 0%, #8f1d24 55%, #651218 100%);
+    }
+    .bag-crimson .bag-handle { border-color: #d4a853; }
+    .bag-crimson .bag-ribbon-v, .bag-crimson .bow-wing, .bag-crimson .bow-center {
+      background: linear-gradient(90deg, #b88934, #edd087 50%, #b07f29);
+    }
+
+    .bag-emerald .bag-rim, .bag-emerald .bag-body {
+      background:
+        repeating-linear-gradient(-45deg, rgba(255,255,255,0.03) 0 2px, transparent 2px 8px),
+        linear-gradient(155deg, #215e47 0%, #1a4d3a 55%, #0f3024 100%);
+    }
+    .bag-emerald .bag-handle { border-color: #8f1d24; }
+    .bag-emerald .bag-ribbon-v, .bag-emerald .bow-wing, .bag-emerald .bow-center {
+      background: linear-gradient(90deg, #7e181e, #ba2c36 50%, #6f141a);
+    }
+
+    .bag-burgundy .bag-rim, .bag-burgundy .bag-body {
+      background:
+        repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 7px),
+        linear-gradient(155deg, #801c2f 0%, #6a1626 55%, #460d18 100%);
+    }
+    .bag-burgundy .bag-handle { border-color: #d4a853; }
+    .bag-burgundy .bag-ribbon-v, .bag-burgundy .bow-wing, .bag-burgundy .bow-center {
+      background: linear-gradient(90deg, #c1933e, #f1d791 50%, #b58632);
+    }
+
+    .bag-kraft .bag-rim, .bag-kraft .bag-body {
+      background:
+        repeating-linear-gradient(90deg, rgba(78,48,22,0.05) 0 2px, transparent 2px 5px),
+        linear-gradient(155deg, #d1aa7d 0%, #c49a6c 55%, #9b7349 100%);
+    }
+    .bag-kraft .bag-handle { border-color: #7c1920; }
+    .bag-kraft .bag-ribbon-v, .bag-kraft .bow-wing, .bag-kraft .bow-center {
+      background: linear-gradient(90deg, #76161c, #ab252e 50%, #691318);
+    }
+
+    .bag-gold .bag-rim, .bag-gold .bag-body {
+      background:
+        repeating-linear-gradient(45deg, rgba(255,255,255,0.06) 0 2px, transparent 2px 10px),
+        linear-gradient(155deg, #e0bc6c 0%, #d4a853 55%, #a87e2e 100%);
+    }
+    .bag-gold .bag-handle { border-color: #1a4d3a; }
+    .bag-gold .bag-ribbon-v, .bag-gold .bow-wing, .bag-gold .bow-center {
+      background: linear-gradient(90deg, #153e2f, #276e53 50%, #133629);
+    }
+
+    /* Completion Banner */
+    .complete-note {
+      margin-top: 26px;
+      width: 100%;
+      max-width: 480px;
+      padding: 16px 20px;
+      border-radius: 16px;
+      text-align: center;
+      font-size: 14px;
+      line-height: 1.5;
+      font-weight: 600;
+      border: 1px solid rgba(212, 168, 83, 0.45);
+      background: var(--surface-dark);
+      color: var(--parchment);
+      contain: layout style paint;
+    }
+
+    .complete-note.is-unlucky {
+      border-color: rgba(217, 56, 58, 0.6);
+      background: rgba(28, 16, 16, 0.94);
+      color: #fca5a5;
+    }
+
+    /* Single Reusable Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(4, 12, 9, 0.78);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .modal-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-panel {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      border-radius: 24px;
+      padding: 28px 24px 24px;
+      text-align: center;
+      contain: layout style paint;
+      transform: translate3d(0, 14px, 0) scale(0.94);
+      opacity: 0;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+
+    .modal-backdrop.is-open .modal-panel {
+      transform: translate3d(0, 0, 0) scale(1);
+      opacity: 1;
+    }
+
+    .modal-panel.mode-normal {
+      background: linear-gradient(165deg, #fffdf8 0%, #f4ead6 100%);
+      color: var(--ink);
+      border: 2px solid var(--gold);
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.5);
+    }
+
+    .modal-panel.mode-unlucky {
+      background: linear-gradient(180deg, #211818 0%, #140f0f 100%);
+      color: #f7f2ec;
+      border: 2px solid var(--danger);
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65);
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 0;
+      background: rgba(0, 0, 0, 0.08);
+      color: inherit;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mode-unlucky .modal-close {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .modal-badge {
+      display: inline-block;
       padding: 4px 12px;
       border-radius: 999px;
-      font-size: 0.74rem;
-      font-weight: 800;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      transform: rotate(-6deg);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+      margin-bottom: 12px;
     }
 
-    /* 5 Realistic Wrapping Paper Themes */
-    .theme-velvet .bag-body,
-    .theme-velvet .bag-top {
-      background:
-        repeating-linear-gradient(45deg, rgba(255,255,255,0.035) 0 2px, transparent 2px 6px),
-        linear-gradient(155deg, #b82534 0%, #8d1623 55%, #650e18 100%);
-    }
-    .theme-velvet .bag-ribbon-v,
-    .theme-velvet .bag-ribbon-neck,
-    .theme-velvet .bow-loop,
-    .theme-velvet .bow-knot {
-      background: linear-gradient(90deg, #c69135, #f5d888 45%, #b88128);
+    .mode-normal .modal-badge {
+      background: rgba(143, 29, 36, 0.1);
+      color: var(--crimson);
+      border: 1px solid rgba(143, 29, 36, 0.25);
     }
 
-    .theme-pine .bag-body,
-    .theme-pine .bag-top {
-      background:
-        repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0 3px, transparent 3px 10px),
-        linear-gradient(155deg, #275e46 0%, #1a4332 55%, #112d21 100%);
-    }
-    .theme-pine .bag-ribbon-v,
-    .theme-pine .bag-ribbon-neck,
-    .theme-pine .bow-loop,
-    .theme-pine .bow-knot {
-      background: linear-gradient(90deg, #a61f2d, #e04655 50%, #871622);
+    .mode-unlucky .modal-badge {
+      background: rgba(217, 56, 58, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(217, 56, 58, 0.45);
     }
 
-    .theme-kraft .bag-body,
-    .theme-kraft .bag-top {
-      background:
-        repeating-linear-gradient(0deg, rgba(90, 56, 28, 0.06) 0 2px, transparent 2px 5px),
-        linear-gradient(155deg, #d6b286 0%, #bc9362 58%, #9b7345 100%);
-    }
-    .theme-kraft .bag-ribbon-v,
-    .theme-kraft .bag-ribbon-neck,
-    .theme-kraft .bow-loop,
-    .theme-kraft .bow-knot {
-      background: linear-gradient(90deg, #8c1a25, #c93342 50%, #70131d);
+    .modal-title {
+      margin: 0 0 12px;
+      font-family: var(--font-serif);
+      font-size: 26px;
+      line-height: 1.25;
+      font-weight: 700;
     }
 
-    .theme-navy .bag-body,
-    .theme-navy .bag-top {
-      background:
-        radial-gradient(circle at 20% 30%, rgba(240, 207, 123, 0.22) 1.5px, transparent 2px) 0 0 / 22px 22px,
-        linear-gradient(155deg, #203759 0%, #15253d 60%, #0d1727 100%);
-    }
-    .theme-navy .bag-ribbon-v,
-    .theme-navy .bag-ribbon-neck,
-    .theme-navy .bow-loop,
-    .theme-navy .bow-knot {
-      background: linear-gradient(90deg, #cf9d42, #f5d88b 48%, #b37e26);
+    .mode-unlucky .modal-title {
+      font-family: var(--font-sans);
+      font-size: 30px;
+      font-weight: 800;
+      color: #ff6b6d;
+      word-break: break-word;
     }
 
-    .theme-cream .bag-body,
-    .theme-cream .bag-top {
-      background:
-        repeating-linear-gradient(45deg, rgba(217,169,78,0.12) 0 2px, transparent 2px 12px),
-        linear-gradient(155deg, #fbf4e4 0%, #eadbc0 60%, #d8c29e 100%);
-    }
-    .theme-cream .bag-ribbon-v,
-    .theme-cream .bag-ribbon-neck,
-    .theme-cream .bow-loop,
-    .theme-cream .bow-knot {
-      background: linear-gradient(90deg, #1a543c, #2f805e 50%, #133d2b);
+    .modal-body {
+      margin: 0 0 16px;
+      font-size: 15px;
+      line-height: 1.6;
+      opacity: 0.88;
     }
 
-    /* Modal reveal animations */
-    @keyframes modalPop {
-      0% { opacity: 0; transform: scale(0.84) translateY(20px); }
-      70% { opacity: 1; transform: scale(1.03) translateY(-2px); }
-      100% { opacity: 1; transform: scale(1) translateY(0); }
-    }
-    @keyframes modalSlam {
-      0% { opacity: 0; transform: scale(1.38) rotate(-2deg); }
-      65% { opacity: 1; transform: scale(0.96) rotate(1deg); }
-      100% { opacity: 1; transform: scale(1) rotate(0deg); }
+    .modal-meme {
+      display: none;
+      width: 100%;
+      max-height: 200px;
+      object-fit: contain;
+      border-radius: 12px;
+      margin: 0 0 16px;
+      background: rgba(0, 0, 0, 0.35);
     }
 
-    .modal-pop { animation: modalPop 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-    .modal-slam { animation: modalSlam 0.38s cubic-bezier(0.17, 0.89, 0.32, 1.28) forwards; }
+    .modal-action {
+      width: 100%;
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease;
+    }
+    .modal-action:active {
+      transform: scale(0.97);
+    }
 
-    /* Coal-black & warning crimson unlucky modal card */
-    .unlucky-card {
-      background:
-        radial-gradient(circle at 50% 0%, rgba(166, 31, 45, 0.25), transparent 65%),
-        linear-gradient(180deg, #1b1817 0%, #110f0f 100%);
-      color: #f8f4ed;
-      border: 2px solid #dc2626;
-      box-shadow:
-        0 24px 64px rgba(0, 0, 0, 0.78),
-        inset 0 0 0 4px rgba(220, 38, 38, 0.16);
+    .mode-normal .modal-action {
+      background: linear-gradient(180deg, #aa232d 0%, #83171f 100%);
+      color: #fffaf0;
+    }
+
+    .mode-unlucky .modal-action {
+      background: #b92b2d;
+      color: #ffffff;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .bulb-glow { animation: none !important; opacity: 0.65; }
+      .bag-card.is-opening { animation: none !important; }
+      .is-invalid { animation: none !important; }
     }
   </style>
 </head>
-<body class="relative min-h-screen flex flex-col">
-  <!-- Falling snow canvas -->
-  <canvas id="snowCanvas"></canvas>
+<body>
+  <!-- Single DPR-capped canvas for both snow and confetti -->
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
 
-  <!-- Confetti / emoji shower canvas -->
-  <canvas id="confettiCanvas"></canvas>
-
-  <!-- Vignette flash for dramatic moments -->
-  <div id="dangerVignette"></div>
-
-  <!-- Twinkling Fairy Lights -->
-  <div class="fairy-lights-wrap" aria-hidden="true">
-    <div class="fairy-wire"></div>
+  <!-- Lightweight Twinkling Fairy Lights -->
+  <div class="lights-strip" aria-hidden="true">
+    <div class="lights-wire"></div>
     <div class="lights-row" id="lightsRow"></div>
   </div>
 
-  <!-- Mute / Sound Toggle Button -->
-  <button
-    id="muteBtn"
-    type="button"
-    aria-label="Bật/tắt âm thanh"
-    title="Bật/tắt âm thanh"
-    class="fixed top-3 right-3 z-40 flex items-center justify-center w-11 h-11 rounded-full bg-black/35 hover:bg-black/55 border border-gold-bright/40 text-lg backdrop-blur-sm transition shadow-lg cursor-pointer"
-  >
-    🔊
+  <!-- Sound Toggle -->
+  <button id="muteBtn" class="mute-btn" type="button" aria-label="Bật hoặc tắt âm thanh" title="Bật/tắt âm thanh">
+    <svg id="iconSoundOn" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+    </svg>
+    <svg id="iconSoundOff" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <line x1="23" y1="9" x2="17" y2="15"></line>
+      <line x1="17" y1="9" x2="23" y2="15"></line>
+    </svg>
   </button>
 
-  <!-- Main Content Container -->
-  <main id="appRoot" class="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pt-14 pb-10 w-full max-w-4xl mx-auto">
+  <main class="app-shell">
+    <!-- SCREEN 1: NHẬP TÊN -->
+    <section id="screenEntry" class="entry-screen" aria-label="Nhập tên nhận quà">
+      <div class="parchment-card">
+        <div class="card-inner-border" aria-hidden="true"></div>
 
-    <!-- SCREEN 1: NAME ENTRY -->
-    <section id="screenEntry" class="w-full max-w-md mx-auto">
-      <div class="parchment-card rounded-3xl p-7 sm:p-9 text-center relative overflow-hidden">
-        <!-- Corner pine accents -->
-        <div class="text-4xl sm:text-5xl mb-3 flex items-center justify-center gap-2 select-none" aria-hidden="true">
-          <span>🎄</span>
-          <span>🎅</span>
-          <span>🎁</span>
+        <!-- Tiny lightweight static SVG holly sprig -->
+        <div class="holly-accent" aria-hidden="true">
+          <svg width="56" height="28" viewBox="0 0 56 28">
+            <path d="M28 16 C20 6, 8 6, 4 16 C12 20, 20 20, 28 16 Z" fill="#1a4d3a"/>
+            <path d="M28 16 C36 6, 48 6, 52 16 C44 20, 36 20, 28 16 Z" fill="#23664d"/>
+            <circle cx="28" cy="14" r="4.2" fill="#8f1d24"/>
+            <circle cx="23.5" cy="18.5" r="3.6" fill="#a8242c"/>
+            <circle cx="32.5" cy="18.5" r="3.6" fill="#a8242c"/>
+          </svg>
         </div>
 
-        <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-cranberry mb-2">
-          Đêm Giáng Sinh 2026
-        </p>
+        <p class="eyebrow">Đêm Giáng Sinh 2026</p>
+        <h1 class="hero-title">Túi Mù Noel 2026</h1>
+        <p class="hero-sub">Nhập tên của bạn để mở những túi quà bí mật đêm Giáng Sinh.</p>
 
-        <h1 class="font-serif text-3xl sm:text-4xl font-extrabold text-ink leading-tight mb-3">
-          Túi Mù Noel 2026
-        </h1>
-
-        <p class="text-sm sm:text-[15px] text-ink/75 leading-relaxed mb-6">
-          Nhập tên của bạn để mở hộp quà bí mật đêm Giáng Sinh
-        </p>
-
-        <form id="nameForm" class="space-y-4" novalidate>
-          <div>
-            <input
-              id="nameInput"
-              type="text"
-              autocomplete="off"
-              placeholder="Nhập tên của bạn..."
-              class="w-full px-4 py-3.5 rounded-xl bg-white/95 border-2 border-gold-antique/55 text-ink placeholder:text-ink/40 font-semibold text-base text-center focus:outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20 transition"
-            />
-            <p id="inputError" class="text-xs font-semibold text-cranberry mt-2 min-h-[18px]"></p>
-          </div>
-
-          <button
-            type="submit"
-            class="btn-satin-red w-full py-3.5 px-6 rounded-xl font-bold text-base tracking-wide cursor-pointer flex items-center justify-center gap-2"
-          >
-            <span>Vào chọn quà</span>
-            <span aria-hidden="true">✨</span>
-          </button>
+        <form id="nameForm" class="name-form" novalidate>
+          <input
+            id="nameInput"
+            class="name-input"
+            type="text"
+            autocomplete="off"
+            placeholder="Nhập tên của bạn..."
+            aria-label="Nhập tên của bạn"
+          />
+          <p id="inputError" class="input-error" role="alert"></p>
+          <button type="submit" class="btn-primary">Vào bóc túi quà</button>
         </form>
 
-        <div class="mt-6 pt-4 border-t border-gold-antique/25 text-[11px] text-ink/50 font-medium">
-          ❄️ Chúc bạn một mùa lễ hội an lành &amp; nhiều bất ngờ
-        </div>
+        <p class="entry-footnote">Chúc bạn một mùa Noel ấm áp và nhiều tiếng cười.</p>
       </div>
     </section>
 
-    <!-- SCREEN 2: BLIND BAG ROOM -->
-    <section id="screenBags" class="hidden w-full flex-col items-center">
-      <!-- Top greeting & status bar -->
-      <div class="w-full max-w-2xl text-center mb-7">
-        <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/30 border border-gold-bright/35 text-gold-bright text-xs sm:text-sm font-semibold mb-3 backdrop-blur-sm">
-          <span>🎁</span>
-          <span id="progressText">Đã mở: 0 / 5 túi quà</span>
-        </div>
+    <!-- SCREEN 2: CHỌN & BÓC TÚI QUÀ -->
+    <section id="screenBags" class="bags-screen hidden" aria-label="Chọn và bóc túi quà">
+      <header class="bags-header">
+        <div id="progressPill" class="progress-pill">Đã mở 0 / 5 túi</div>
+        <h2 id="greetingTitle" class="greeting-title">Chào bạn, chọn túi quà Noel đi nào!</h2>
+        <p class="greeting-sub">Chạm vào bất kỳ túi nào để mở — có thể mở lần lượt hoặc mở hết luôn.</p>
+        <button id="changeNameBtn" type="button" class="btn-ghost">Đổi tên</button>
+      </header>
 
-        <h2 id="greetingTitle" class="font-serif text-2xl sm:text-3xl font-bold text-parchment leading-snug drop-shadow">
-          Chào bạn, chọn túi mù Noel của bạn đi nào!
-        </h2>
-
-        <p class="text-xs sm:text-sm text-parchment/75 mt-1.5 mb-4">
-          Chạm vào từng túi để khui quà bí mật — bạn có thể mở theo bất kỳ thứ tự nào
-        </p>
-
-        <button
-          id="changeNameBtn"
-          type="button"
-          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-parchment/25 text-parchment text-xs font-semibold transition cursor-pointer"
-        >
-          <span>↩️</span>
-          <span>Nhập tên khác</span>
-        </button>
-      </div>
-
-      <!-- Bag Grid -->
-      <div id="bagsGrid" class="w-full max-w-3xl"></div>
-
-      <!-- Completion Banner (shown when all bags opened) -->
-      <div id="completeBanner" class="hidden w-full max-w-xl mt-8"></div>
+      <div id="bagsGrid" class="bags-grid grid-5"></div>
+      <div id="completeNote" class="complete-note hidden"></div>
     </section>
   </main>
 
-  <!-- REVEAL MODAL -->
-  <div
-    id="revealModal"
-    class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-    role="dialog"
-    aria-modal="true"
-  >
-    <div id="modalCard" class="w-full max-w-md rounded-3xl p-6 sm:p-8 text-center relative">
-      <button
-        id="modalCloseBtn"
-        type="button"
-        aria-label="Đóng"
-        class="absolute top-3.5 right-3.5 w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition cursor-pointer"
-      >
-        ✕
-      </button>
-
-      <div id="modalContent"></div>
-
-      <button
-        id="modalActionBtn"
-        type="button"
-        class="mt-6 w-full py-3 px-5 rounded-xl font-bold text-sm sm:text-base transition cursor-pointer"
-      >
-        Tiếp tục chọn túi khác
-      </button>
+  <!-- Single Reusable Reveal Modal -->
+  <div id="revealModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div id="modalPanel" class="modal-panel mode-normal">
+      <button id="modalCloseBtn" class="modal-close" type="button" aria-label="Đóng hộp thoại">×</button>
+      <div id="modalBadge" class="modal-badge">Túi #1</div>
+      <h3 id="modalTitle" class="modal-title"></h3>
+      <img id="modalMeme" class="modal-meme" alt="" loading="lazy" decoding="async" />
+      <p id="modalBody" class="modal-body"></p>
+      <button id="modalActionBtn" class="modal-action" type="button">Tiếp tục chọn túi khác</button>
     </div>
   </div>
 
   <script>
     (() => {
-      // ============================================================
-      // 1. CONFIGURATION & DATA
-      // ============================================================
-      const _bList = ['aHlkcm9nZW4=', 'd2lidSBjaHVh', 'ZmFuIGh1YSBhbiBjaHVj', 'cXV5IHhhbmg='];
-
-      const BAG_THEMES = [
-        'theme-velvet',
-        'theme-pine',
-        'theme-kraft',
-        'theme-navy',
-        'theme-cream',
+      // =========================================================================
+      // KHU VỰC CẤU HÌNH (BẠN CÓ THỂ TỰ CHỈNH TÊN XUI, LỜI CHÚC, LINK MEME TẠI ĐÂY)
+      // =========================================================================
+      const UNLUCKY_NAMES = [
+        'hydrogen',
+        'wibu chúa',
+        'fan hùa ăn chực',
+        'quỷ xanh',
       ];
 
-      const NORMAL_GIFTS = [
+      // Dán link ảnh hoặc GIF meme thật vào trường memeUrl: '' nếu muốn hiện thêm ảnh.
+      const UNLUCKY_MESSAGES = [
         {
-          title: 'Lời Chúc Ấm Áp',
-          emoji: '🎄',
-          badge: 'Túi #1 • Lời chúc',
+          text: 'clmm',
+          sub: 'Chúc bạn năm mới bớt xui... chắc vậy.',
+          memeUrl: '',
+        },
+        {
+          text: 'clmm tiếp nè',
+          sub: 'Ủa tưởng túi thứ 2 đỡ hơn hả? Không có đâu.',
+          memeUrl: '',
+        },
+        {
+          text: 'clmm nữa nè',
+          sub: 'Kiên trì ghê, mở tiếp coi còn gì không nha...',
+          memeUrl: '',
+        },
+        {
+          text: 'dell có quà đâu đừng mở nữa',
+          sub: 'Hết rồi, đi ngủ đi hoặc kiếm đứa khác xin quà!',
+          memeUrl: '',
+        },
+      ];
+
+      const NORMAL_WISHES = [
+        {
+          title: 'Đêm Noel Ấm Áp',
           message:
-            'Giáng Sinh an lành! Chúc bạn mùa đông này luôn ấm áp, mọi deadline đều qua nhẹ nhàng, ngủ đủ giấc và ví lúc nào cũng dày hơn bụng mùa Tết.',
-          perk: '✨ Tặng kèm: +100% độ ấm áp cả mùa đông',
+            'Chúc bạn mùa đông này luôn ấm áp, ăn ngon ngủ kỹ, deadline tự động né xa và ví tiền lúc nào cũng rủng rỉnh.',
         },
         {
           title: 'Vé Vận May 2027',
-          emoji: '🌟',
-          badge: 'Túi #2 • Đặc quyền',
           message:
-            'Phiếu "Hết Xui": Kích hoạt ngay từ đêm Noel đến hết năm sau. Chúc bạn bước sang 2027 gặp toàn người tử tế, làm gì cũng hanh thông, thi cử hay công việc đều mượt mà.',
-          perk: '🎫 Mã vé: NOEL-MAY-MAN-2027',
+            'Phiếu đặc quyền bước sang năm mới gặp toàn người dễ thương, học hành hay công việc đều trôi chảy và bớt suy nghĩ lung tung.',
         },
         {
-          title: 'Cacao Nóng & Năng Lượng',
-          emoji: '☕',
-          badge: 'Túi #3 • Tinh thần',
+          title: 'Một Tách Cacao Nóng',
           message:
-            'Một tách cacao nóng thơm lừng + 100 điểm năng lượng tích cực! Chúc bạn ăn ngon, chơi vui, bớt overthinking và có thật nhiều khoảnh khắc cười muốn xỉu bên hội bạn.',
-          perk: '🧣 Nhiệt độ: Ấm vừa đủ, không bỏng miệng',
+            'Gửi tặng bạn chút năng lượng bình yên cuối năm. Chúc những ngày sắp tới có thật nhiều niềm vui nhỏ bé nhưng đủ làm bạn mỉm cười.',
         },
         {
-          title: 'Lời Tiên Tri Noel',
-          emoji: '🎅',
-          badge: 'Túi #4 • Tiên tri',
+          title: 'Lời Nhắn Từ Ông Già Noel',
           message:
-            'Ông già Noel mật báo rằng năm tới bạn sắp đón một tin cực vui (hoặc một chuyến đi rất đáng nhớ). Nhớ giữ sức khỏe và luôn tươi như cây thông này nhé!',
-          perk: '🔮 Độ uy tín: Ông già Noel bảo chứng',
+            'Nghe đồn sắp tới bạn chuẩn bị đón một tin rất vui hoặc một chuyến đi đáng nhớ. Cứ giữ sức khỏe và tinh thần thoải mái nhé!',
         },
         {
-          title: 'Chiếc Ôm Cuối Năm',
-          emoji: '💝',
-          badge: 'Túi #5 • Kỷ niệm',
+          title: 'Cái Ôm Cuối Năm',
           message:
-            'Cảm ơn vì năm nay bạn vẫn ở đây và vẫn tuyệt vời theo cách riêng. Chúc bạn một mùa lễ hội bình yên, ngập tràn tiếng cười và vạn sự như ý!',
-          perk: '🎶 Chúc mừng Giáng Sinh & Năm Mới!',
+            'Cảm ơn vì năm nay bạn vẫn cố gắng theo cách riêng của mình. Chúc Giáng Sinh an lành và một năm mới vạn sự hanh thông!',
         },
       ];
+      // =========================================================================
 
-      const UNLUCKY_MESSAGES = [
-        {
-          eyebrow: 'Ông già Noel gửi tặng riêng bạn:',
-          text: 'clmm',
-          emoji: '🤡',
-          stamp: 'Quà đặc biệt số 1/4',
-          shake: 'shake-light',
-          memeUrl: '',
-          shower: ['🪨'],
-        },
-        {
-          eyebrow: 'Tưởng chọn túi khác là thoát hả?',
-          text: 'clmm tiếp nè',
-          emoji: '🫵😂',
-          stamp: 'Vận xui cấp độ 2/4',
-          shake: 'shake-medium',
-          memeUrl: '',
-          shower: ['🪨', '🧦'],
-        },
-        {
-          eyebrow: 'Vẫn còn ôm hy vọng mở trúng quà à?',
-          text: 'clmm nữa nè',
-          emoji: '💀',
-          stamp: 'Tới công chuyện 3/4',
-          shake: 'shake-hard',
-          memeUrl: '',
-          shower: ['🪨', '💔', '💀'],
-        },
-        {
-          eyebrow: 'Khui nốt túi cuối chi cho đau lòng...',
-          text: 'dell có quà đâu đừng mở nữa',
-          emoji: '🚫🤣',
-          stamp: 'Hết sạch 4/4 — Chúc bạn may mắn kiếp sau',
-          shake: 'shake-hard',
-          memeUrl: '',
-          shower: ['🪨', '🤡', '🧦', '💀'],
-        },
-      ];
+      const BAG_VARIANTS = ['bag-crimson', 'bag-emerald', 'bag-burgundy', 'bag-kraft', 'bag-gold'];
+      const PREFERS_REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      function normalizeName(str) {
-        return str
+      function normalizeText(str) {
+        return String(str || '')
           .trim()
           .toLowerCase()
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '')
           .replace(/đ/g, 'd')
-          .replace(/[^a-z0-9\s]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+          .replace(/\s+/g, ' ');
       }
 
-      function isSpecialName(rawName) {
-        const norm = normalizeName(rawName);
-        if (!norm) return false;
-        const compact = norm.replace(/\s+/g, '');
-        return _bList.some((encoded) => {
-          const key = atob(encoded);
-          return (
-            norm === key ||
-            norm.includes(key) ||
-            compact.includes(key.replace(/\s+/g, ''))
-          );
-        });
+      const NORMALIZED_UNLUCKY = UNLUCKY_NAMES.map(normalizeText).filter(Boolean);
+
+      function checkIsUnlucky(rawName) {
+        const clean = normalizeText(rawName);
+        if (!clean) return false;
+        return NORMALIZED_UNLUCKY.some((key) => clean.includes(key));
       }
 
-      // ============================================================
-      // 2. STATE
-      // ============================================================
-      const state = {
-        userName: '',
-        special: false,
-        bags: [],
-        unluckyOpenCount: 0,
-        isOpening: false,
-        muted: false,
-      };
-
-      // ============================================================
-      // 3. DOM REFS
-      // ============================================================
-      const appRoot = document.getElementById('appRoot');
+      // -------------------------------------------------------------------------
+      // DOM REFERENCES (single reusable modal)
+      // -------------------------------------------------------------------------
       const screenEntry = document.getElementById('screenEntry');
       const screenBags = document.getElementById('screenBags');
       const nameForm = document.getElementById('nameForm');
       const nameInput = document.getElementById('nameInput');
       const inputError = document.getElementById('inputError');
       const greetingTitle = document.getElementById('greetingTitle');
-      const progressText = document.getElementById('progressText');
+      const progressPill = document.getElementById('progressPill');
       const bagsGrid = document.getElementById('bagsGrid');
-      const completeBanner = document.getElementById('completeBanner');
+      const completeNote = document.getElementById('completeNote');
       const changeNameBtn = document.getElementById('changeNameBtn');
       const muteBtn = document.getElementById('muteBtn');
-      const dangerVignette = document.getElementById('dangerVignette');
+      const iconSoundOn = document.getElementById('iconSoundOn');
+      const iconSoundOff = document.getElementById('iconSoundOff');
 
       const revealModal = document.getElementById('revealModal');
-      const modalCard = document.getElementById('modalCard');
-      const modalContent = document.getElementById('modalContent');
+      const modalPanel = document.getElementById('modalPanel');
+      const modalBadge = document.getElementById('modalBadge');
+      const modalTitle = document.getElementById('modalTitle');
+      const modalMeme = document.getElementById('modalMeme');
+      const modalBody = document.getElementById('modalBody');
       const modalCloseBtn = document.getElementById('modalCloseBtn');
       const modalActionBtn = document.getElementById('modalActionBtn');
 
-      // ============================================================
-      // 4. WEB AUDIO API SOUND EFFECTS (no external files)
-      // ============================================================
+      // -------------------------------------------------------------------------
+      // APP STATE
+      // -------------------------------------------------------------------------
+      const state = {
+        name: '',
+        isUnlucky: false,
+        bags: [],
+        openedSequenceCount: 0,
+        isAnimatingBag: false,
+        muted: false,
+      };
+
+      // -------------------------------------------------------------------------
+      // LIGHTWEIGHT WEB AUDIO API (single lazy AudioContext)
+      // -------------------------------------------------------------------------
       let audioCtx = null;
 
-      function ensureAudio() {
+      function getAudioContext() {
+        if (state.muted) return null;
         try {
           if (!audioCtx) {
             const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (Ctx) audioCtx = new Ctx();
+            if (!Ctx) return null;
+            audioCtx = new Ctx();
           }
-          if (audioCtx && audioCtx.state === 'suspended') {
+          if (audioCtx.state === 'suspended') {
             audioCtx.resume().catch(() => {});
           }
-        } catch (_) {}
+          return audioCtx;
+        } catch (_) {
+          return null;
+        }
       }
 
-      function playTick() {
-        if (state.muted) return;
-        ensureAudio();
-        if (!audioCtx) return;
-        try {
-          const now = audioCtx.currentTime;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(1050, now);
-          osc.frequency.exponentialRampToValueAtTime(720, now + 0.05);
-          gain.gain.setValueAtTime(0.06, now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(now);
-          osc.stop(now + 0.065);
-        } catch (_) {}
-      }
-
-      function playPaperRustle() {
-        if (state.muted) return;
-        ensureAudio();
-        if (!audioCtx) return;
-        try {
-          const duration = 0.28;
-          const bufferSize = Math.floor(audioCtx.sampleRate * duration);
-          const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-          const data = buffer.getChannelData(0);
-          for (let i = 0; i < bufferSize; i++) {
-            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.65));
-          }
-          const src = audioCtx.createBufferSource();
-          src.buffer = buffer;
-
-          const filter = audioCtx.createBiquadFilter();
-          filter.type = 'bandpass';
-          filter.frequency.value = 1800;
-          filter.Q.value = 1.2;
-
-          const gain = audioCtx.createGain();
-          gain.gain.value = 0.16;
-
-          src.connect(filter);
-          filter.connect(gain);
-          gain.connect(audioCtx.destination);
-          src.start();
-        } catch (_) {}
+      function playClickPop() {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(720, now);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.055);
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.065);
       }
 
       function playNormalChime() {
-        if (state.muted) return;
-        ensureAudio();
-        if (!audioCtx) return;
-        try {
-          const now = audioCtx.currentTime;
-          const notes = [523.25, 659.25, 783.99, 1046.5];
-          notes.forEach((freq, idx) => {
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
-            const t = now + idx * 0.085;
-            osc.frequency.setValueAtTime(freq, t);
-            gain.gain.setValueAtTime(0.001, t);
-            gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(t);
-            osc.stop(t + 0.65);
-          });
-        } catch (_) {}
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const chord = [523.25, 659.25, 783.99, 1046.5];
+        for (let i = 0; i < chord.length; i++) {
+          const t = now + i * 0.065;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(chord[i], t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.58);
+        }
       }
 
-      function playUnluckySound(stepIndex) {
-        if (state.muted) return;
-        ensureAudio();
-        if (!audioCtx) return;
-        try {
-          const now = audioCtx.currentTime;
-
-          if (stepIndex === 0) {
-            // Deadpan low bass thud + blip
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(140, now);
-            osc.frequency.exponentialRampToValueAtTime(48, now + 0.25);
-            gain.gain.setValueAtTime(0.28, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(now);
-            osc.stop(now + 0.3);
-          } else if (stepIndex === 1) {
-            // Descending sawtooth wah-wah
-            const freqs = [240, 190];
-            freqs.forEach((f, i) => {
-              const osc = audioCtx.createOscillator();
-              const gain = audioCtx.createGain();
-              osc.type = 'sawtooth';
-              const t = now + i * 0.2;
-              osc.frequency.setValueAtTime(f, t);
-              osc.frequency.linearRampToValueAtTime(f - 32, t + 0.18);
-              gain.gain.setValueAtTime(0.08, t);
-              gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-              osc.connect(gain);
-              gain.connect(audioCtx.destination);
-              osc.start(t);
-              osc.stop(t + 0.21);
-            });
-          } else if (stepIndex === 2) {
-            // Harsher comedic buzzer + low boom
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = 'square';
-            osc.frequency.setValueAtTime(165, now);
-            osc.frequency.linearRampToValueAtTime(110, now + 0.32);
-            gain.gain.setValueAtTime(0.09, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.start(now);
-            osc.stop(now + 0.36);
-          } else {
-            // Classic 4-note sad trombone: D4 -> C#4 -> C4 -> B3
-            const freqs = [293.66, 277.18, 261.63, 246.94];
-            freqs.forEach((f, i) => {
-              const t = now + i * 0.26;
-              const dur = i === 3 ? 0.65 : 0.22;
-              const osc = audioCtx.createOscillator();
-              const gain = audioCtx.createGain();
-              const lfo = audioCtx.createOscillator();
-              const lfoGain = audioCtx.createGain();
-              osc.type = 'sawtooth';
-              osc.frequency.setValueAtTime(f, t);
-              if (i === 3) {
-                osc.frequency.linearRampToValueAtTime(f - 18, t + dur);
-                lfo.frequency.value = 5.5;
-                lfoGain.gain.value = 4;
-                lfo.connect(lfoGain);
-                lfoGain.connect(osc.frequency);
-                lfo.start(t);
-                lfo.stop(t + dur);
-              }
-              const filter = audioCtx.createBiquadFilter();
-              filter.type = 'lowpass';
-              filter.frequency.value = 950;
-              gain.gain.setValueAtTime(0.001, t);
-              gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
-              gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-              osc.connect(filter);
-              filter.connect(gain);
-              gain.connect(audioCtx.destination);
-              osc.start(t);
-              osc.stop(t + dur + 0.02);
-            });
-          }
-        } catch (_) {}
+      function playUnluckyBuzz(step) {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const baseNotes = step >= 3 ? [261.63, 246.94, 233.08, 207.65] : [220, 174.61];
+        baseNotes.forEach((freq, i) => {
+          const t = now + i * 0.16;
+          const dur = i === baseNotes.length - 1 ? 0.36 : 0.14;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, t);
+          osc.frequency.linearRampToValueAtTime(freq - 22, t + dur);
+          gain.gain.setValueAtTime(0.07, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + dur + 0.02);
+        });
       }
 
       muteBtn.addEventListener('click', () => {
         state.muted = !state.muted;
-        muteBtn.textContent = state.muted ? '🔇' : '🔊';
-        if (!state.muted) playTick();
+        iconSoundOn.classList.toggle('hidden', state.muted);
+        iconSoundOff.classList.toggle('hidden', !state.muted);
+        if (!state.muted) playClickPop();
       });
 
-      // ============================================================
-      // 5. FAIRY LIGHTS
-      // ============================================================
-      function buildLights() {
+      // -------------------------------------------------------------------------
+      // FAIRY LIGHTS (static pre-styled glows, opacity twinkle only)
+      // -------------------------------------------------------------------------
+      function renderFairyLights() {
         const row = document.getElementById('lightsRow');
-        const colors = ['warm', 'red', 'warm', 'green'];
-        const count = window.innerWidth < 500 ? 11 : 18;
+        const count = window.innerWidth < 520 ? 10 : 16;
+        const types = ['bulb-warm', 'bulb-red', 'bulb-warm', 'bulb-green'];
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < count; i++) {
+          const wrap = document.createElement('div');
+          wrap.className = 'bulb-wrap ' + types[i % types.length];
+          const offset = Math.round(Math.sin((i / (count - 1)) * Math.PI) * 10);
+          wrap.style.transform = `translate3d(0, ${offset}px, 0)`;
+
+          const socket = document.createElement('div');
+          socket.className = 'bulb-socket';
+          const core = document.createElement('div');
+          core.className = 'bulb-core';
+          const glow = document.createElement('div');
+          glow.className = 'bulb-glow';
+          glow.style.animationDelay = `${((i * 0.41) % 2.8).toFixed(2)}s`;
+
+          core.appendChild(glow);
+          wrap.appendChild(socket);
+          wrap.appendChild(core);
+          frag.appendChild(wrap);
+        }
         row.innerHTML = '';
-        for (let i = 0; i < count; i++) {
-          const unit = document.createElement('div');
-          unit.className = 'bulb-unit';
-          const curveOffset = Math.sin((i / (count - 1)) * Math.PI) * 14;
-          unit.style.marginTop = `${curveOffset}px`;
-          unit.innerHTML = `
-            <div class="bulb-cap"></div>
-            <div class="bulb ${colors[i % colors.length]}" style="animation-delay: ${((i * 0.37) % 2.4).toFixed(2)}s"></div>
-          `;
-          row.appendChild(unit);
-        }
+        row.appendChild(frag);
       }
-      buildLights();
-      window.addEventListener('resize', buildLights);
 
-      // ============================================================
-      // 6. FALLING SNOW CANVAS
-      // ============================================================
-      const snowCanvas = document.getElementById('snowCanvas');
-      const sCtx = snowCanvas.getContext('2d');
-      let flakes = [];
+      // -------------------------------------------------------------------------
+      // SINGLE DPR-CAPPED CANVAS (Pre-rendered snow sprite + confetti pool)
+      // -------------------------------------------------------------------------
+      const canvas = document.getElementById('fxCanvas');
+      const ctx = canvas.getContext('2d', { alpha: true });
 
-      function resizeSnow() {
-        snowCanvas.width = window.innerWidth;
-        snowCanvas.height = window.innerHeight;
-        const targetCount = Math.min(90, Math.floor(window.innerWidth / 14));
-        flakes = Array.from({ length: targetCount }, () => ({
-          x: Math.random() * snowCanvas.width,
-          y: Math.random() * snowCanvas.height,
-          r: 1.2 + Math.random() * 2.8,
-          vy: 0.45 + Math.random() * 1.1,
-          vx: -0.35 + Math.random() * 0.7,
-          alpha: 0.3 + Math.random() * 0.65,
+      let vw = window.innerWidth;
+      let vh = window.innerHeight;
+      let dpr = 1;
+      let snowflakes = [];
+      const MAX_CONFETTI = 50;
+      const confettiPool = Array.from({ length: MAX_CONFETTI }, () => ({
+        active: false,
+        x: 0, y: 0, vx: 0, vy: 0,
+        size: 6, rot: 0, vr: 0,
+        color: '#d4a853', alpha: 1, gravity: 420,
+      }));
+
+      // Pre-render soft snow sprite once onto offscreen canvas
+      const snowSprite = document.createElement('canvas');
+      snowSprite.width = 24;
+      snowSprite.height = 24;
+      const spCtx = snowSprite.getContext('2d');
+      const spGrad = spCtx.createRadialGradient(12, 12, 1, 12, 12, 11);
+      spGrad.addColorStop(0, 'rgba(255, 250, 240, 0.95)');
+      spGrad.addColorStop(0.55, 'rgba(255, 250, 240, 0.42)');
+      spGrad.addColorStop(1, 'rgba(255, 250, 240, 0)');
+      spCtx.fillStyle = spGrad;
+      spCtx.fillRect(0, 0, 24, 24);
+
+      function setupCanvas() {
+        vw = window.innerWidth;
+        vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        canvas.width = Math.floor(vw * dpr);
+        canvas.height = Math.floor(vh * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const targetFlakes = vw < 768 ? 32 : 56;
+        snowflakes = Array.from({ length: targetFlakes }, () => ({
+          x: Math.random() * vw,
+          y: Math.random() * vh,
+          size: 8 + Math.random() * 14,
+          vy: 24 + Math.random() * 44,
+          vx: -14 + Math.random() * 28,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.35 + Math.random() * 0.55,
         }));
       }
 
-      function tickSnow() {
-        sCtx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
-        for (const f of flakes) {
-          f.y += f.vy;
-          f.x += f.vx + Math.sin(f.y * 0.012) * 0.25;
-          if (f.y > snowCanvas.height + 6) {
-            f.y = -6;
-            f.x = Math.random() * snowCanvas.width;
-          }
-          if (f.x > snowCanvas.width + 6) f.x = -6;
-          if (f.x < -6) f.x = snowCanvas.width + 6;
-          sCtx.beginPath();
-          sCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-          sCtx.fillStyle = `rgba(255, 250, 240, ${f.alpha})`;
-          sCtx.fill();
-        }
-        requestAnimationFrame(tickSnow);
-      }
+      function spawnConfetti(isUnlucky) {
+        if (PREFERS_REDUCED_MOTION) return;
+        const count = isUnlucky ? 18 : 50;
+        const colors = isUnlucky
+          ? ['#6e6a6a', '#9e2f32', '#4a4444', '#b84b4d']
+          : ['#d4a853', '#edd087', '#a6252e', '#fcf7ee', '#2b7a5d'];
+        const originX = vw * 0.5;
+        const originY = vh * 0.42;
 
-      // ============================================================
-      // 7. CONFETTI / EMOJI SHOWER CANVAS
-      // ============================================================
-      const confettiCanvas = document.getElementById('confettiCanvas');
-      const cCtx = confettiCanvas.getContext('2d');
-      let particles = [];
-      let confettiRunning = false;
-
-      function resizeConfetti() {
-        confettiCanvas.width = window.innerWidth;
-        confettiCanvas.height = window.innerHeight;
-      }
-
-      function launchConfettiBurst() {
-        const palette = ['#f0cf7b', '#c22b3a', '#2e8b57', '#fcf7ee', '#e3a83b'];
-        const cx = confettiCanvas.width / 2;
-        const cy = confettiCanvas.height * 0.38;
-        for (let i = 0; i < 85; i++) {
+        let spawned = 0;
+        for (let i = 0; i < MAX_CONFETTI && spawned < count; i++) {
+          const p = confettiPool[i];
+          if (p.active) continue;
           const angle = Math.random() * Math.PI * 2;
-          const speed = 3 + Math.random() * 7.5;
-          particles.push({
-            type: 'rect',
-            x: cx,
-            y: cy,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed - 3.5,
-            size: 5 + Math.random() * 6,
-            color: palette[i % palette.length],
-            rot: Math.random() * Math.PI * 2,
-            vr: (Math.random() - 0.5) * 0.25,
-            gravity: 0.16,
-            alpha: 1,
-          });
+          const speed = (isUnlucky ? 110 : 180) + Math.random() * (isUnlucky ? 160 : 280);
+          p.active = true;
+          p.x = originX;
+          p.y = originY;
+          p.vx = Math.cos(angle) * speed;
+          p.vy = Math.sin(angle) * speed - (isUnlucky ? 90 : 190);
+          p.size = isUnlucky ? 5 + Math.random() * 4 : 6 + Math.random() * 5;
+          p.rot = Math.random() * Math.PI * 2;
+          p.vr = (Math.random() - 0.5) * 10;
+          p.color = colors[spawned % colors.length];
+          p.alpha = 1;
+          p.gravity = isUnlucky ? 520 : 420;
+          spawned++;
         }
-        startConfettiLoop();
       }
 
-      function launchEmojiShower(emojis, count = 26) {
-        for (let i = 0; i < count; i++) {
-          particles.push({
-            type: 'emoji',
-            emoji: emojis[i % emojis.length],
-            x: Math.random() * confettiCanvas.width,
-            y: -30 - Math.random() * 200,
-            vx: (Math.random() - 0.5) * 2.2,
-            vy: 3.2 + Math.random() * 4.5,
-            size: 24 + Math.random() * 14,
-            rot: Math.random() * Math.PI * 2,
-            vr: (Math.random() - 0.5) * 0.12,
-            gravity: 0.08,
-            alpha: 1,
-          });
-        }
-        startConfettiLoop();
-      }
+      let rafId = null;
+      let lastTime = 0;
 
-      function startConfettiLoop() {
-        if (confettiRunning) return;
-        confettiRunning = true;
-        function frame() {
-          cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
-          particles = particles.filter((p) => p.alpha > 0.03 && p.y < confettiCanvas.height + 60);
-          for (const p of particles) {
-            p.x += p.vx;
-            p.y += p.vy;
-            p.vy += p.gravity;
-            p.rot += p.vr;
-            if (p.y > confettiCanvas.height * 0.72) p.alpha -= 0.018;
+      function loop(now) {
+        if (!lastTime) lastTime = now;
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
 
-            cCtx.save();
-            cCtx.globalAlpha = Math.max(0, p.alpha);
-            cCtx.translate(p.x, p.y);
-            cCtx.rotate(p.rot);
-            if (p.type === 'rect') {
-              cCtx.fillStyle = p.color;
-              cCtx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
-            } else {
-              cCtx.font = `${p.size}px serif`;
-              cCtx.textAlign = 'center';
-              cCtx.textBaseline = 'middle';
-              cCtx.fillText(p.emoji, 0, 0);
-            }
-            cCtx.restore();
+        ctx.clearRect(0, 0, vw, vh);
+
+        // Draw snow sprites
+        for (let i = 0; i < snowflakes.length; i++) {
+          const f = snowflakes[i];
+          f.y += f.vy * dt;
+          f.phase += dt * 1.1;
+          f.x += (f.vx + Math.sin(f.phase) * 14) * dt;
+          if (f.y > vh + 24) {
+            f.y = -24;
+            f.x = Math.random() * vw;
           }
-          if (particles.length > 0) {
-            requestAnimationFrame(frame);
-          } else {
-            confettiRunning = false;
-            cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
-          }
+          if (f.x > vw + 24) f.x = -24;
+          if (f.x < -24) f.x = vw + 24;
+
+          ctx.globalAlpha = f.alpha;
+          ctx.drawImage(snowSprite, f.x, f.y, f.size, f.size);
         }
-        requestAnimationFrame(frame);
+
+        // Draw active confetti from pre-allocated pool
+        for (let i = 0; i < MAX_CONFETTI; i++) {
+          const p = confettiPool[i];
+          if (!p.active) continue;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += p.gravity * dt;
+          p.rot += p.vr * dt;
+          if (p.y > vh * 0.65) {
+            p.alpha -= dt * 1.45;
+          }
+          if (p.alpha <= 0.02 || p.y > vh + 40) {
+            p.active = false;
+            continue;
+          }
+          ctx.save();
+          ctx.globalAlpha = p.alpha;
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size * 0.5, -p.size * 0.35, p.size, p.size * 0.7);
+          ctx.restore();
+        }
+
+        ctx.globalAlpha = 1;
+        rafId = requestAnimationFrame(loop);
       }
 
-      // ============================================================
-      // 8. SCREEN FLOW & BAG RENDERING
-      // ============================================================
-      function startSession(name) {
-        state.userName = name.trim();
-        state.special = isSpecialName(state.userName);
-        state.unluckyOpenCount = 0;
-        state.isOpening = false;
-
-        const bagCount = state.special ? 4 : 5;
-        state.bags = Array.from({ length: bagCount }, (_, idx) => ({
-          id: idx,
-          theme: BAG_THEMES[idx % BAG_THEMES.length],
-          opened: false,
-          assignedResult: null,
-          orderIndex: -1,
-        }));
-
-        greetingTitle.textContent = `Chào ${state.userName}, chọn túi mù Noel của bạn đi nào!`;
-        updateProgress();
-        renderBags();
-        completeBanner.classList.add('hidden');
-        completeBanner.innerHTML = '';
-
-        screenEntry.classList.add('hidden');
-        screenBags.classList.remove('hidden');
-        screenBags.classList.add('flex');
+      function startLoop() {
+        if (PREFERS_REDUCED_MOTION || rafId !== null) return;
+        lastTime = 0;
+        rafId = requestAnimationFrame(loop);
       }
 
-      function resetToEntry() {
-        playTick();
-        state.userName = '';
-        state.bags = [];
-        state.unluckyOpenCount = 0;
-        state.isOpening = false;
-        closeModal();
-
-        screenBags.classList.add('hidden');
-        screenBags.classList.remove('flex');
-        screenEntry.classList.remove('hidden');
-        nameInput.value = '';
-        inputError.textContent = '';
-        nameInput.focus();
+      function stopLoop() {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
       }
 
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          stopLoop();
+        } else {
+          startLoop();
+        }
+      });
+
+      let resizeTimer = null;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          setupCanvas();
+          renderFairyLights();
+        }, 160);
+      });
+
+      // -------------------------------------------------------------------------
+      // SCREEN & BAG LOGIC
+      // -------------------------------------------------------------------------
       function updateProgress() {
-        const openedCount = state.bags.filter((b) => b.opened).length;
-        progressText.textContent = `Đã mở: ${openedCount} / ${state.bags.length} túi quà`;
+        const opened = state.bags.filter((b) => b.opened).length;
+        progressPill.textContent = `Đã mở ${opened} / ${state.bags.length} túi`;
       }
 
       function renderBags() {
         const total = state.bags.length;
-        if (total === 4) {
-          bagsGrid.className = 'w-full max-w-md sm:max-w-lg grid grid-cols-2 gap-5 sm:gap-7 mx-auto';
-        } else {
-          bagsGrid.className = 'w-full max-w-3xl grid grid-cols-2 sm:grid-cols-6 gap-5 sm:gap-7 mx-auto';
-        }
+        bagsGrid.className = total === 4 ? 'bags-grid grid-4' : 'bags-grid grid-5';
+        const frag = document.createDocumentFragment();
 
-        bagsGrid.innerHTML = state.bags
-          .map((bag, idx) => {
-            let spanClass = '';
-            if (total === 5) {
-              if (idx < 3) {
-                spanClass = 'sm:col-span-2';
-              } else if (idx === 3) {
-                spanClass = 'sm:col-span-2 sm:col-start-2';
-              } else {
-                spanClass = 'col-span-2 sm:col-span-2 sm:col-start-4';
-              }
-            }
+        state.bags.forEach((bag, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `bag-card ${bag.variant}${bag.opened ? ' is-opened' : ''}`;
+          btn.dataset.id = String(idx);
+          btn.setAttribute('aria-label', `Túi quà số ${idx + 1}`);
 
-            const openedClass = bag.opened ? 'opened' : '';
-            const insideHtml = bag.opened
-              ? `<div class="opened-stamp">Đã mở</div>
-                 <div class="text-2xl mt-2 relative z-[7] drop-shadow">${bag.assignedResult?.emoji || '🎁'}</div>`
-              : `<div class="text-3xl sm:text-4xl relative z-[6] drop-shadow-md select-none">🎁</div>
-                 <div class="mt-2 px-3 py-0.5 rounded-full bg-black/25 text-white/95 text-[11px] font-bold tracking-wider uppercase relative z-[6]">
-                   Mở ngay
-                 </div>`;
+          btn.innerHTML = `
+            <div class="bag-handle" aria-hidden="true"></div>
+            <div class="bag-rim" aria-hidden="true"></div>
+            <div class="bag-bow" aria-hidden="true">
+              <div class="bow-wing left"></div>
+              <div class="bow-wing right"></div>
+              <div class="bow-center"></div>
+            </div>
+            <div class="bag-body">
+              <div class="bag-ribbon-v" aria-hidden="true"></div>
+              <div class="bag-tag">#${idx + 1}</div>
+              <span class="bag-label">${bag.opened ? 'Đã mở' : 'Mở quà'}</span>
+            </div>
+          `;
 
-            return `
-              <div class="bag-slot ${spanClass}">
-                <div
-                  class="gift-bag ${bag.theme} ${openedClass}"
-                  data-bag-id="${bag.id}"
-                  role="button"
-                  tabindex="0"
-                  aria-label="Túi quà số ${idx + 1}"
-                >
-                  <div class="bag-bow" aria-hidden="true">
-                    <div class="bow-loop left"></div>
-                    <div class="bow-loop right"></div>
-                    <div class="bow-knot"></div>
-                  </div>
-                  <div class="bag-ribbon-neck" aria-hidden="true"></div>
-                  <div class="bag-top" aria-hidden="true"></div>
-                  <div class="bag-body">
-                    <div class="bag-ribbon-v" aria-hidden="true"></div>
-                    <div class="bag-tag">#${idx + 1}</div>
-                    ${insideHtml}
-                  </div>
-                </div>
-              </div>
-            `;
-          })
-          .join('');
-
-        bagsGrid.querySelectorAll('.gift-bag').forEach((el) => {
-          const handleOpen = () => {
-            const id = Number(el.dataset.bagId);
-            onBagClick(id, el);
-          };
-          el.addEventListener('click', handleOpen);
-          el.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleOpen();
-            }
-          });
+          btn.addEventListener('click', () => onBagClick(idx, btn));
+          frag.appendChild(btn);
         });
+
+        bagsGrid.innerHTML = '';
+        bagsGrid.appendChild(frag);
       }
 
-      function onBagClick(bagId, el) {
-        if (state.isOpening) return;
-        const bag = state.bags[bagId];
+      function startSession(rawName) {
+        state.name = rawName.trim();
+        state.isUnlucky = checkIsUnlucky(state.name);
+        state.openedSequenceCount = 0;
+        state.isAnimatingBag = false;
+
+        const count = state.isUnlucky ? 4 : 5;
+        state.bags = Array.from({ length: count }, (_, idx) => ({
+          id: idx,
+          variant: BAG_VARIANTS[idx % BAG_VARIANTS.length],
+          opened: false,
+          resultIndex: -1,
+        }));
+
+        greetingTitle.textContent = `Chào ${state.name}, chọn túi quà Noel đi nào!`;
+        updateProgress();
+        renderBags();
+        completeNote.classList.add('hidden');
+
+        screenEntry.classList.add('hidden');
+        screenBags.classList.remove('hidden');
+      }
+
+      function onBagClick(idx, el) {
+        if (state.isAnimatingBag) return;
+        const bag = state.bags[idx];
         if (!bag) return;
 
-        // Re-clicking an already opened bag shows its exact saved result
         if (bag.opened) {
-          playTick();
-          showModalForBag(bag);
+          playClickPop();
+          openModalForBag(bag);
           return;
         }
 
-        state.isOpening = true;
-        playPaperRustle();
-        el.classList.add('opening');
+        state.isAnimatingBag = true;
+        playClickPop();
+        el.classList.add('is-opening');
 
+        const delay = PREFERS_REDUCED_MOTION ? 40 : 280;
         setTimeout(() => {
           bag.opened = true;
-          if (state.special) {
-            const step = state.unluckyOpenCount;
-            bag.orderIndex = step;
-            bag.assignedResult = UNLUCKY_MESSAGES[step] || UNLUCKY_MESSAGES[UNLUCKY_MESSAGES.length - 1];
-            state.unluckyOpenCount += 1;
+          if (state.isUnlucky) {
+            bag.resultIndex = Math.min(state.openedSequenceCount, UNLUCKY_MESSAGES.length - 1);
+            state.openedSequenceCount += 1;
           } else {
-            bag.orderIndex = bag.id;
-            bag.assignedResult = NORMAL_GIFTS[bag.id];
+            bag.resultIndex = bag.id % NORMAL_WISHES.length;
           }
 
-          state.isOpening = false;
+          el.classList.remove('is-opening');
+          el.classList.add('is-opened');
+          const lbl = el.querySelector('.bag-label');
+          if (lbl) lbl.textContent = 'Đã mở';
+
+          state.isAnimatingBag = false;
           updateProgress();
-          renderBags();
-          showModalForBag(bag);
+          openModalForBag(bag, true);
           checkCompletion();
-        }, 650);
+        }, delay);
       }
 
-      function triggerShake(className) {
-        appRoot.classList.remove('shake-light', 'shake-medium', 'shake-hard');
-        void appRoot.offsetWidth;
-        appRoot.classList.add(className);
-        setTimeout(() => appRoot.classList.remove(className), 700);
-      }
+      function openModalForBag(bag, isFreshOpen = false) {
+        if (state.isUnlucky) {
+          const item = UNLUCKY_MESSAGES[bag.resultIndex];
+          modalPanel.className = 'modal-panel mode-unlucky';
+          modalBadge.textContent = `Túi #${bag.resultIndex + 1} / 4`;
+          modalTitle.textContent = item.text;
+          modalBody.textContent = item.sub;
+          if (item.memeUrl && item.memeUrl.trim()) {
+            modalMeme.src = item.memeUrl.trim();
+            modalMeme.style.display = 'block';
+          } else {
+            modalMeme.removeAttribute('src');
+            modalMeme.style.display = 'none';
+          }
+          modalActionBtn.textContent = bag.resultIndex >= 3 ? 'Đóng lại cho đỡ buồn' : 'Bóc túi khác';
 
-      function showModalForBag(bag) {
-        const res = bag.assignedResult;
-        if (!res) return;
-
-        if (state.special) {
-          // Dramatic unlucky reveal
-          const step = bag.orderIndex;
-          modalCard.className = 'unlucky-card w-full max-w-md rounded-3xl p-6 sm:p-8 text-center relative modal-slam';
-          modalCloseBtn.className =
-            'absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold transition cursor-pointer';
-          modalActionBtn.className =
-            'mt-6 w-full py-3 px-5 rounded-xl bg-red-700 hover:bg-red-600 text-white font-bold text-sm sm:text-base transition cursor-pointer shadow-lg';
-          modalActionBtn.textContent = step >= 3 ? 'Đóng lại cho đỡ buồn' : 'Bóc túi tiếp đi...';
-
-          const memeImgHtml =
-            res.memeUrl && res.memeUrl.trim() !== ''
-              ? `<img src="${res.memeUrl}" alt="" class="w-full max-h-48 object-contain rounded-xl my-3 border border-white/10" />`
-              : '';
-
-          modalContent.innerHTML = `
-            <div class="inline-block px-3 py-1 rounded-full bg-red-950/90 border border-red-500/60 text-red-300 text-[11px] font-bold uppercase tracking-wider mb-4">
-              ${res.stamp}
-            </div>
-            <div class="text-5xl sm:text-6xl mb-3 select-none">${res.emoji}</div>
-            <p class="text-xs sm:text-sm text-white/70 font-medium mb-2">${res.eyebrow}</p>
-            <div class="font-extrabold text-3xl sm:text-4xl text-red-400 tracking-tight leading-tight break-words my-2">
-              ${res.text}
-            </div>
-            ${memeImgHtml}
-          `;
-
-          playUnluckySound(step);
-          triggerShake(res.shake);
-          launchEmojiShower(res.shower || ['🪨'], step === 3 ? 38 : 22);
-          if (step >= 2) {
-            dangerVignette.classList.remove('active');
-            void dangerVignette.offsetWidth;
-            dangerVignette.classList.add('active');
+          if (isFreshOpen) {
+            playUnluckyBuzz(bag.resultIndex);
+            spawnConfetti(true);
           }
         } else {
-          // Warm cozy Christmas gift reveal
-          modalCard.className = 'parchment-card w-full max-w-md rounded-3xl p-6 sm:p-8 text-center relative modal-pop';
-          modalCloseBtn.className =
-            'absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-ink/5 hover:bg-ink/15 text-ink flex items-center justify-center text-sm font-bold transition cursor-pointer';
-          modalActionBtn.className =
-            'btn-satin-red mt-6 w-full py-3 px-5 rounded-xl font-bold text-sm sm:text-base cursor-pointer';
+          const wish = NORMAL_WISHES[bag.resultIndex];
+          modalPanel.className = 'modal-panel mode-normal';
+          modalBadge.textContent = `Túi quà #${bag.id + 1}`;
+          modalTitle.textContent = wish.title;
+          modalBody.textContent = wish.message;
+          modalMeme.removeAttribute('src');
+          modalMeme.style.display = 'none';
           modalActionBtn.textContent = 'Tiếp tục chọn túi khác';
 
-          modalContent.innerHTML = `
-            <div class="inline-block px-3 py-1 rounded-full bg-cranberry/10 border border-cranberry/30 text-cranberry text-[11px] font-bold uppercase tracking-wider mb-3">
-              ${res.badge}
-            </div>
-            <div class="text-5xl sm:text-6xl mb-3 select-none">${res.emoji}</div>
-            <h3 class="font-serif text-2xl sm:text-3xl font-extrabold text-ink mb-3">${res.title}</h3>
-            <p class="text-sm sm:text-[15px] text-ink/80 leading-relaxed mb-4">
-              ${res.message}
-            </p>
-            <div class="inline-block w-full py-2.5 px-3 rounded-xl bg-amber-50 border border-gold-antique/50 text-xs sm:text-sm font-bold text-ink">
-              ${res.perk}
-            </div>
-          `;
-
-          playNormalChime();
-          launchConfettiBurst();
+          if (isFreshOpen) {
+            playNormalChime();
+            spawnConfetti(false);
+          }
         }
 
-        revealModal.classList.remove('hidden');
+        revealModal.classList.add('is-open');
       }
 
       function closeModal() {
-        revealModal.classList.add('hidden');
+        revealModal.classList.remove('is-open');
       }
 
       function checkCompletion() {
-        const allOpened = state.bags.length > 0 && state.bags.every((b) => b.opened);
-        if (!allOpened) return;
-
-        completeBanner.classList.remove('hidden');
-        if (state.special) {
-          completeBanner.innerHTML = `
-            <div class="rounded-2xl bg-black/45 border border-red-500/45 p-5 text-center backdrop-blur-sm">
-              <p class="text-sm sm:text-base font-semibold text-red-200 leading-relaxed mb-3">
-                Hết rồi đó, 4/4 toàn than đá thôi. Đóng máy đi ngủ đi, Noel vui vẻ!
-              </p>
-              <button
-                id="bannerResetBtn"
-                type="button"
-                class="px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
-              >
-                Thử tên khác
-              </button>
-            </div>
-          `;
+        if (!state.bags.every((b) => b.opened)) return;
+        completeNote.classList.remove('hidden');
+        if (state.isUnlucky) {
+          completeNote.className = 'complete-note is-unlucky';
+          completeNote.textContent = 'Mở sạch 4 cái rồi đó, hết cứu nha!';
         } else {
-          completeBanner.innerHTML = `
-            <div class="parchment-card rounded-2xl p-5 text-center">
-              <p class="text-sm sm:text-base font-bold text-ink leading-relaxed mb-3">
-                🎉 Bạn đã khui hết 5/5 túi quà! Chúc bạn một mùa Noel thật rực rỡ và ấm áp nhé!
-              </p>
-              <button
-                id="bannerResetBtn"
-                type="button"
-                class="btn-satin-red px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer"
-              >
-                Chơi lại từ đầu
-              </button>
-            </div>
-          `;
+          completeNote.className = 'complete-note';
+          completeNote.textContent = 'Bạn đã bóc hết túi rồi! Chúc bạn mùa Noel thật an lành.';
         }
-
-        document.getElementById('bannerResetBtn')?.addEventListener('click', resetToEntry);
       }
 
-      // ============================================================
-      // 9. EVENT LISTENERS
-      // ============================================================
+      // -------------------------------------------------------------------------
+      // EVENT LISTENERS
+      // -------------------------------------------------------------------------
       nameForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        ensureAudio();
-        const raw = nameInput.value.trim();
-        if (!raw) {
-          inputError.textContent = 'Vui lòng nhập tên trước khi chọn quà nhé!';
-          nameInput.classList.remove('shake-input');
+        getAudioContext();
+        const val = nameInput.value.trim();
+        if (!val) {
+          inputError.textContent = 'Bạn nhớ nhập tên trước khi vào bóc quà nhé!';
+          nameInput.classList.remove('is-invalid');
           void nameInput.offsetWidth;
-          nameInput.classList.add('shake-input');
+          nameInput.classList.add('is-invalid');
           nameInput.focus();
           return;
         }
         inputError.textContent = '';
-        playTick();
-        startSession(raw);
+        playClickPop();
+        startSession(val);
       });
 
       nameInput.addEventListener('input', () => {
         if (inputError.textContent) inputError.textContent = '';
-        nameInput.classList.remove('shake-input');
+        nameInput.classList.remove('is-invalid');
       });
 
-      changeNameBtn.addEventListener('click', resetToEntry);
+      changeNameBtn.addEventListener('click', () => {
+        playClickPop();
+        closeModal();
+        screenBags.classList.add('hidden');
+        screenEntry.classList.remove('hidden');
+        nameInput.value = '';
+        nameInput.focus();
+      });
+
       modalCloseBtn.addEventListener('click', () => {
-        playTick();
+        playClickPop();
         closeModal();
       });
       modalActionBtn.addEventListener('click', () => {
-        playTick();
+        playClickPop();
         closeModal();
       });
       revealModal.addEventListener('click', (e) => {
         if (e.target === revealModal) closeModal();
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !revealModal.classList.contains('hidden')) {
+        if (e.key === 'Escape' && revealModal.classList.contains('is-open')) {
           closeModal();
         }
       });
 
-      // ============================================================
-      // 10. INIT ON LOAD
-      // ============================================================
-      window.addEventListener('resize', () => {
-        resizeSnow();
-        resizeConfetti();
-      });
-
-      window.onload = function () {
-        resizeSnow();
-        resizeConfetti();
-        tickSnow();
-        nameInput.focus();
-      };
+      // -------------------------------------------------------------------------
+      // BOOT
+      // -------------------------------------------------------------------------
+      renderFairyLights();
+      setupCanvas();
+      startLoop();
     })();
   </script>
 </body>
